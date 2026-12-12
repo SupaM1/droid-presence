@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Internet: Discord Rich Presence (local RPC-style, no login) and the Deezer cover-art lookup. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Android 13+ requires this runtime permission to show the foreground service's notification. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!--
+      The Discord Social SDK's .aar declares these for its voice-chat and account-linking
+      features, neither of which this app uses (Rich Presence only, no auth). Stripped via
+      manifest merge so the app only ever requests INTERNET from that dependency.
+    -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" tools:node="remove" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="android.permission.BLUETOOTH" tools:node="remove" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" tools:node="remove" />
+
+    <!--
+      Our own foreground service, so media/app detection and the Discord presence update loop
+      keep running while the screen is off or another app is in front - not for the SDK's voice
+      feature (that permission is still removed above; this is a plain re-declaration for us).
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
+    <!--
+      Documentation only: PACKAGE_USAGE_STATS can't be granted via a manifest/runtime request. The
+      real grant comes from the user toggling us on in Settings > Usage access (AppOpsManager).
+    -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!--
+      Package-visibility (Android 11+): lets us read other launchable apps' labels/icons - for
+      naming the source of a media session, for foreground-app/game detection, and for the
+      installed-apps picker in Stage 2. Deliberately narrower than QUERY_ALL_PACKAGES.
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:theme="@style/Theme.DiscordPresence">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:theme="@style/Theme.DiscordPresence">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!--
+          Permission gate only: MediaSessionManager.getActiveSessions() requires the caller to name
+          an enabled NotificationListenerService. This service never reads notification content -
+          onNotificationPosted/onNotificationRemoved are intentionally left at their no-op defaults.
+        -->
+        <service
+            android:name=".media.PresenceNotificationListenerService"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Account-linking (OAuth) and voice components from the Discord SDK's .aar - unused here. -->
+        <activity android:name="com.discord.socialsdk.AuthenticationActivity" tools:node="remove" />
+        <service android:name="com.discord.socialsdk.ForegroundService" tools:node="remove" />
+
+        <!--
+          Runs media/app detection and pushes Discord Rich Presence updates while the master
+          switch is on, independent of whether MainActivity is visible. dataSync is the closest
+          fit of Android's foreground-service types for "keep syncing state to another service".
+        -->
+        <service
+            android:name=".discord.PresenceService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+    </application>
+</manifest>
