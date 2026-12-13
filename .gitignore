@@ -12,10 +12,13 @@ local.properties
 *.keystore
 *.jks
 
-# Discord Social SDK download (~750MB) - already extracted; the only part actually needed for the
-# build, app/libs/discord_partner_sdk.aar, is committed directly (it's a real build dependency,
-# not a secret, and well under GitHub's size limits).
+# Discord Social SDK download (~750MB) - already extracted.
 DiscordSocialSdk-*.zip
+
+# The Discord Social SDK's .aar is a build dependency, not something we're allowed to redistribute,
+# so it's not committed here. Download it yourself and place it at app/libs/discord_partner_sdk.aar
+# - see the README for the exact steps.
+app/libs/*.aar
 
 # Windows alternate-data-stream marker files that sometimes show up as literal sidecar files when
 # copying downloaded content into WSL.

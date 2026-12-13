@@ -3,6 +3,9 @@ package com.amc.discordpresence.discord
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -14,6 +17,9 @@ enum class PresenceActivityType(val sdkValue: Int) {
     LISTENING(2),
 }
 
+/** What we last told the native layer to send - surfaced in DiscordScreen so staleness is visible on-device. */
+data class LastPresenceSend(val atMillis: Long, val summary: String)
+
 /**
  * Owns the Discord SDK's callback pump and exposes presence updates. A singleton because the
  * native Client it wraps is itself process-wide (see discord_bridge.cpp's static gClient).
@@ -21,6 +27,12 @@ enum class PresenceActivityType(val sdkValue: Int) {
 object DiscordPresenceManager {
     private var callbackJob: Job? = null
     private var applicationIdConfigured = false
+
+    private val _lastSend = MutableStateFlow<LastPresenceSend?>(null)
+
+    /** Null until the first send this process. Records request time, not confirmed delivery -
+     *  actual success/failure is only visible in logcat's DiscordBridge tag. */
+    val lastSend: StateFlow<LastPresenceSend?> = _lastSend.asStateFlow()
 
     fun start(scope: CoroutineScope, applicationId: Long) {
         if (!applicationIdConfigured && applicationId != 0L) {
@@ -53,6 +65,11 @@ object DiscordPresenceManager {
         startTimestampSec: Long = 0,
         endTimestampSec: Long = 0,
     ) {
+        _lastSend.value = LastPresenceSend(
+            atMillis = System.currentTimeMillis(),
+            summary = "$type ${listOfNotNull(details, state).joinToString(" — ")}" +
+                if (startTimestampSec > 0) " [timer]" else " [no timer]",
+        )
         DiscordBridge.nativeUpdatePresence(
             type.sdkValue,
             name,
@@ -66,6 +83,7 @@ object DiscordPresenceManager {
     }
 
     fun clearPresence() {
+        _lastSend.value = LastPresenceSend(System.currentTimeMillis(), "Cleared")
         DiscordBridge.nativeClearPresence()
     }
 }

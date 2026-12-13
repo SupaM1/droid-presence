@@ -62,12 +62,18 @@ Java_com_amc_discordpresence_discord_DiscordBridge_nativeUpdatePresence(
     activity.SetState(ToOptionalString(env, state));
     activity.SetDetails(ToOptionalString(env, details));
 
+    // UpdateRichPresence is a *partial* update: a field is only overwritten on Discord's side if
+    // its setter is actually called on this Activity. Skipping a setter leaves whatever value was
+    // sent in a previous call still showing - so to clear a field (e.g. no cover art this time, or
+    // a paused song with no running timer), we must still call the setter, just with nullopt.
     auto imageUrl = ToOptionalString(env, largeImageUrl);
     if (imageUrl) {
         discordpp::ActivityAssets assets;
         assets.SetLargeImage(imageUrl);
         assets.SetLargeText(ToOptionalString(env, largeImageText));
         activity.SetAssets(std::move(assets));
+    } else {
+        activity.SetAssets(std::nullopt);
     }
 
     if (startTimestampSec > 0) {
@@ -77,6 +83,8 @@ Java_com_amc_discordpresence_discord_DiscordBridge_nativeUpdatePresence(
             timestamps.SetEnd(static_cast<uint64_t>(endTimestampSec));
         }
         activity.SetTimestamps(std::move(timestamps));
+    } else {
+        activity.SetTimestamps(std::nullopt);
     }
 
     GetOrCreateClient().UpdateRichPresence(std::move(activity), [](discordpp::ClientResult result) {
@@ -92,12 +100,12 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_amc_discordpresence_discord_DiscordBridge_nativeClearPresence(
         JNIEnv* /* env */, jobject /* thiz */) {
     if (!gClient) return;
-    discordpp::Activity empty;
-    gClient->UpdateRichPresence(std::move(empty), [](discordpp::ClientResult result) {
-        if (!result.Successful()) {
-            LOGE("ClearPresence (empty UpdateRichPresence) failed");
-        }
-    });
+    // Client::ClearRichPresence() is the SDK's real clear API - unlike UpdateRichPresence, it is
+    // not a partial merge, so it actually removes the activity instead of leaving stale fields
+    // behind (previously this sent an empty Activity through UpdateRichPresence, which left Type
+    // defaulted to Playing while name/state/details stayed unchanged - rendering as a stray
+    // "Playing / Game" card instead of clearing anything).
+    gClient->ClearRichPresence();
 }
 
 extern "C" JNIEXPORT void JNICALL

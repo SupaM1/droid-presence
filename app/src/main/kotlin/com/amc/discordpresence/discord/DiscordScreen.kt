@@ -18,8 +18,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -36,6 +38,7 @@ import com.amc.discordpresence.BuildConfig
 import com.amc.discordpresence.settings.AppSettings
 import com.amc.discordpresence.settings.PresencePriority
 import com.amc.discordpresence.settings.SettingsStore
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -49,6 +52,15 @@ fun DiscordScreen() {
     )
     var nativeLibLoaded by remember { mutableStateOf(false) }
     var lastHelloResult by remember { mutableStateOf("(not called yet)") }
+
+    val lastSend by DiscordPresenceManager.lastSend.collectAsState()
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMillis = System.currentTimeMillis()
+            delay(1000)
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -90,10 +102,23 @@ fun DiscordScreen() {
                 checked = settings.masterEnabled,
                 onCheckedChange = { enabled ->
                     scope.launch { settingsStore.setMasterEnabled(enabled) }
-                    if (enabled) startPresenceService()
+                    if (enabled) {
+                        startPresenceService()
+                    } else {
+                        context.stopService(Intent(context, PresenceService::class.java))
+                    }
                 },
             )
         }
+
+        Text(
+            text = lastSend?.let {
+                val secondsAgo = ((nowMillis - it.atMillis) / 1000).coerceAtLeast(0)
+                "Last sent to Discord ${secondsAgo}s ago: ${it.summary}"
+            } ?: "Last sent to Discord: nothing yet this app session",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 4.dp),
+        )
 
         Text("If both a song and a game qualify:", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
