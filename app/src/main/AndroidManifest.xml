@@ -23,9 +23,13 @@
       Our own foreground service, so media/app detection and the Discord presence update loop
       keep running while the screen is off or another app is in front - not for the SDK's voice
       feature (that permission is still removed above; this is a plain re-declaration for us).
+      specialUse (not dataSync) because this service is meant to run continuously all day; Android
+      15+ caps dataSync/mediaProcessing foreground services at ~6 hours in a rolling 24-hour
+      window, after which starting them throws ForegroundServiceStartNotAllowedException - which
+      crashed this service in a loop once the budget ran out. specialUse has no such time limit.
     -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <!--
       Documentation only: PACKAGE_USAGE_STATS can't be granted via a manifest/runtime request. The
@@ -83,13 +87,17 @@
 
         <!--
           Runs media/app detection and pushes Discord Rich Presence updates while the master
-          switch is on, independent of whether MainActivity is visible. dataSync is the closest
-          fit of Android's foreground-service types for "keep syncing state to another service".
+          switch is on, independent of whether MainActivity is visible. specialUse is the type
+          declared below (see the permission comment above for why, not dataSync).
         -->
         <service
             android:name=".discord.PresenceService"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROP_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="discord_presence_sync" />
+        </service>
 
     </application>
 </manifest>

@@ -1,0 +1,13 @@
+# Keep line endings consistent regardless of which OS runs git - Windows' git client (used for
+# commits/pushes in this project) otherwise converts every text file to CRLF on checkout, which
+# then shows as a full-file diff next time anything is committed and breaks shell scripts like
+# gradlew that need LF to run.
+* text=auto eol=lf
+
+# Windows batch files are conventionally CRLF; leave them as-is.
+*.bat text eol=crlf
+
+# Binary files - never touch line endings, never diff as text.
+*.jar binary
+*.png binary
+*.aar binary
