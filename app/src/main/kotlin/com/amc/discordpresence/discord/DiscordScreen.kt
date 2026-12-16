@@ -48,7 +48,12 @@ fun DiscordScreen() {
     val scope = rememberCoroutineScope()
     val settingsStore = remember { SettingsStore(context) }
     val settings by settingsStore.settings.collectAsState(
-        initial = AppSettings(masterEnabled = true, priority = PresencePriority.MUSIC_FIRST),
+        initial = AppSettings(
+            masterEnabled = true,
+            priority = PresencePriority.MUSIC_FIRST,
+            showAndroidTagMaximized = true,
+            showAndroidTagMinimized = false,
+        ),
     )
     var nativeLibLoaded by remember { mutableStateOf(false) }
     var lastHelloResult by remember { mutableStateOf("(not called yet)") }
@@ -132,6 +137,28 @@ fun DiscordScreen() {
                 onClick = { scope.launch { settingsStore.setPriority(PresencePriority.GAME_FIRST) } },
             )
             Text("Game wins")
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Show \"On Android\" in maximised view", modifier = Modifier.padding(end = 12.dp))
+            Switch(
+                checked = settings.showAndroidTagMaximized,
+                onCheckedChange = { show -> scope.launch { settingsStore.setShowAndroidTagMaximized(show) } },
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Show \"On Android\" in minimised view", modifier = Modifier.padding(end = 12.dp))
+            Switch(
+                checked = settings.showAndroidTagMinimized,
+                onCheckedChange = { show -> scope.launch { settingsStore.setShowAndroidTagMinimized(show) } },
+            )
         }
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))

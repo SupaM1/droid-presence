@@ -17,6 +17,13 @@ enum class PresenceActivityType(val sdkValue: Int) {
     LISTENING(2),
 }
 
+/** discordpp::StatusDisplayTypes - which field Discord shows in a short one-line status. */
+enum class StatusDisplayType(val sdkValue: Int) {
+    NAME(0),
+    STATE(1),
+    DETAILS(2),
+}
+
 /** What we last told the native layer to send - surfaced in DiscordScreen so staleness is visible on-device. */
 data class LastPresenceSend(val atMillis: Long, val summary: String)
 
@@ -64,6 +71,7 @@ object DiscordPresenceManager {
         largeImageText: String? = null,
         startTimestampSec: Long = 0,
         endTimestampSec: Long = 0,
+        statusDisplayType: StatusDisplayType = StatusDisplayType.NAME,
     ) {
         _lastSend.value = LastPresenceSend(
             atMillis = System.currentTimeMillis(),
@@ -79,6 +87,7 @@ object DiscordPresenceManager {
             largeImageText,
             startTimestampSec,
             endTimestampSec,
+            statusDisplayType.sdkValue,
         )
     }
 

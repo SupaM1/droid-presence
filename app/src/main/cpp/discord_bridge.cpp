@@ -52,9 +52,10 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_amc_discordpresence_discord_DiscordBridge_nativeUpdatePresence(
         JNIEnv* env, jobject /* thiz */, jint activityType, jstring name, jstring state,
         jstring details, jstring largeImageUrl, jstring largeImageText, jlong startTimestampSec,
-        jlong endTimestampSec) {
+        jlong endTimestampSec, jint statusDisplayType) {
     discordpp::Activity activity;
     activity.SetType(static_cast<discordpp::ActivityTypes>(activityType));
+    activity.SetStatusDisplayType(static_cast<discordpp::StatusDisplayTypes>(statusDisplayType));
 
     if (auto value = ToOptionalString(env, name)) {
         activity.SetName(*value);

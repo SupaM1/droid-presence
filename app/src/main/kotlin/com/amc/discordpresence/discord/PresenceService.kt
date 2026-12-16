@@ -121,7 +121,11 @@ class PresenceService : Service() {
 
         when {
             useMusic != null -> sendMusicPresence(useMusic)
-            useGame != null -> sendGamePresence(useGame)
+            useGame != null -> sendGamePresence(
+                useGame,
+                showMaximized = settings.showAndroidTagMaximized,
+                showMinimized = settings.showAndroidTagMinimized,
+            )
             else -> clearIfNeeded()
         }
     }
@@ -163,15 +167,31 @@ class PresenceService : Service() {
         )
     }
 
-    private fun sendGamePresence(foreground: ForegroundAppState) {
-        val key = "game|${foreground.packageName}|${foreground.displayName}"
+    private suspend fun sendGamePresence(
+        foreground: ForegroundAppState,
+        showMaximized: Boolean,
+        showMinimized: Boolean,
+    ) {
+        val key = "game|${foreground.packageName}|${foreground.displayName}|$showMaximized|$showMinimized"
         android.util.Log.d("PresenceService", "sendGamePresence: key=$key (previous=$lastSentKey)")
         if (key == lastSentKey) return
         lastSentKey = key
+
+        val iconUrl = GameCoverArt.lookup(foreground.packageName)
+
+        // Separate fields for each toggle, not just one shared with a different display mode: the
+        // compact status (StatusDisplayType) only lets us pick which *existing* field's value gets
+        // echoed there, so "On Android" needs its own field (state) to show in the compact status
+        // independently of whether the maximized card's subtitle (details) is also turned on.
         DiscordPresenceManager.updatePresence(
             type = PresenceActivityType.PLAYING,
             name = foreground.displayName,
+            details = if (showMaximized) "On Android" else null,
+            state = if (showMinimized) "On Android" else null,
+            largeImageUrl = iconUrl,
+            largeImageText = foreground.displayName,
             startTimestampSec = System.currentTimeMillis() / 1000,
+            statusDisplayType = if (showMinimized) StatusDisplayType.STATE else StatusDisplayType.NAME,
         )
     }
 

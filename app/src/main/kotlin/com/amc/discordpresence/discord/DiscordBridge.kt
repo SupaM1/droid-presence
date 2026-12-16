@@ -19,6 +19,9 @@ internal object DiscordBridge {
         largeImageText: String?,
         startTimestampSec: Long,
         endTimestampSec: Long,
+        // discordpp::StatusDisplayTypes: 0=Name, 1=State, 2=Details - controls which field Discord
+        // shows wherever it displays a short one-line status (e.g. next to a username).
+        statusDisplayType: Int,
     )
 
     external fun nativeClearPresence()

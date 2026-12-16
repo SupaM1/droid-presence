@@ -12,11 +12,21 @@ import kotlinx.coroutines.flow.map
 
 enum class PresencePriority { MUSIC_FIRST, GAME_FIRST }
 
-data class AppSettings(val masterEnabled: Boolean, val priority: PresencePriority)
+data class AppSettings(
+    val masterEnabled: Boolean,
+    val priority: PresencePriority,
+    // The expanded "Current Activity" card - the subtitle line under the game name.
+    val showAndroidTagMaximized: Boolean,
+    // The compact one-line status shown next to your name elsewhere (member list, friends list) -
+    // replaces the game name there with "On Android" instead of leaving it alongside it.
+    val showAndroidTagMinimized: Boolean,
+)
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "app_settings")
 private val MASTER_ENABLED_KEY = booleanPreferencesKey("master_enabled")
 private val PRIORITY_KEY = stringPreferencesKey("priority")
+private val SHOW_ANDROID_TAG_MAXIMIZED_KEY = booleanPreferencesKey("show_android_tag")
+private val SHOW_ANDROID_TAG_MINIMIZED_KEY = booleanPreferencesKey("show_android_tag_minimized")
 
 /** Master on/off switch and the music-vs-game priority rule, shared across the app. */
 class SettingsStore(private val context: Context) {
@@ -27,6 +37,8 @@ class SettingsStore(private val context: Context) {
             priority = runCatching {
                 PresencePriority.valueOf(prefs[PRIORITY_KEY] ?: PresencePriority.MUSIC_FIRST.name)
             }.getOrDefault(PresencePriority.MUSIC_FIRST),
+            showAndroidTagMaximized = prefs[SHOW_ANDROID_TAG_MAXIMIZED_KEY] ?: true,
+            showAndroidTagMinimized = prefs[SHOW_ANDROID_TAG_MINIMIZED_KEY] ?: false,
         )
     }
 
@@ -36,5 +48,13 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setPriority(priority: PresencePriority) {
         context.settingsDataStore.edit { it[PRIORITY_KEY] = priority.name }
+    }
+
+    suspend fun setShowAndroidTagMaximized(show: Boolean) {
+        context.settingsDataStore.edit { it[SHOW_ANDROID_TAG_MAXIMIZED_KEY] = show }
+    }
+
+    suspend fun setShowAndroidTagMinimized(show: Boolean) {
+        context.settingsDataStore.edit { it[SHOW_ANDROID_TAG_MINIMIZED_KEY] = show }
     }
 }
