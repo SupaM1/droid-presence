@@ -6,11 +6,15 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -36,6 +40,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.amc.discordpresence.BuildConfig
 import com.amc.discordpresence.settings.AppSettings
+import com.amc.discordpresence.settings.MusicMinimizedDisplay
 import com.amc.discordpresence.settings.PresencePriority
 import com.amc.discordpresence.settings.SettingsStore
 import kotlinx.coroutines.delay
@@ -53,8 +58,10 @@ fun DiscordScreen() {
             priority = PresencePriority.MUSIC_FIRST,
             showAndroidTagMaximized = true,
             showAndroidTagMinimized = false,
+            musicMinimizedDisplay = MusicMinimizedDisplay.PLATFORM,
         ),
     )
+    var musicDropdownExpanded by remember { mutableStateOf(false) }
     var nativeLibLoaded by remember { mutableStateOf(false) }
     var lastHelloResult by remember { mutableStateOf("(not called yet)") }
 
@@ -139,8 +146,40 @@ fun DiscordScreen() {
             Text("Game wins")
         }
 
+        Text("Media", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 16.dp))
+
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Minimised view shows:", modifier = Modifier.padding(end = 12.dp))
+            Box {
+                Text(
+                    "${settings.musicMinimizedDisplay.label} ▾",
+                    modifier = Modifier.clickable { musicDropdownExpanded = true },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                DropdownMenu(
+                    expanded = musicDropdownExpanded,
+                    onDismissRequest = { musicDropdownExpanded = false },
+                ) {
+                    MusicMinimizedDisplay.entries.forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(option.label) },
+                            onClick = {
+                                musicDropdownExpanded = false
+                                scope.launch { settingsStore.setMusicMinimizedDisplay(option) }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        Text("Apps", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 16.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Show \"On Android\" in maximised view", modifier = Modifier.padding(end = 12.dp))

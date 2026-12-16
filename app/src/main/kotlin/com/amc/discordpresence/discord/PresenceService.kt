@@ -15,6 +15,7 @@ import com.amc.discordpresence.apps.ForegroundAppState
 import com.amc.discordpresence.media.ActiveMediaSession
 import com.amc.discordpresence.media.MediaSessionMonitor
 import com.amc.discordpresence.settings.AppSettings
+import com.amc.discordpresence.settings.MusicMinimizedDisplay
 import com.amc.discordpresence.settings.PresencePriority
 import com.amc.discordpresence.settings.SettingsStore
 import kotlinx.coroutines.CoroutineScope
@@ -120,7 +121,7 @@ class PresenceService : Service() {
         }
 
         when {
-            useMusic != null -> sendMusicPresence(useMusic)
+            useMusic != null -> sendMusicPresence(useMusic, settings.musicMinimizedDisplay)
             useGame != null -> sendGamePresence(
                 useGame,
                 showMaximized = settings.showAndroidTagMaximized,
@@ -130,12 +131,13 @@ class PresenceService : Service() {
         }
     }
 
-    private suspend fun sendMusicPresence(session: ActiveMediaSession) {
+    private suspend fun sendMusicPresence(session: ActiveMediaSession, minimizedDisplay: MusicMinimizedDisplay) {
         val title = session.title ?: session.appLabel
         val artistAlbum = listOfNotNull(session.artist, session.album).joinToString(" — ").ifBlank { null }
-        val state = if (session.isPlaying) artistAlbum else listOfNotNull(artistAlbum, "(paused)").joinToString(" ")
+        val pausedSuffix = if (session.isPlaying) null else "(paused)"
+        val state = listOfNotNull(artistAlbum, pausedSuffix).joinToString(" ")
 
-        val key = "music|${session.packageName}|$title|$state|${session.isPlaying}"
+        val key = "music|${session.packageName}|$title|$state|${session.isPlaying}|$minimizedDisplay"
         if (key == lastSentKey) return
         lastSentKey = key
 
@@ -155,15 +157,32 @@ class PresenceService : Service() {
             null
         }
 
+        // SONG_AND_ARTIST needs its own "song - artist" text, which doesn't match anything already
+        // in name/details/state - Discord's compact status can only echo an *existing* field's
+        // value (via statusDisplayType), so this mode repurposes `state` to hold it instead of the
+        // usual artist/album combo. That also changes the maximized card's second line while this
+        // mode is selected - a real tradeoff, not a bug, given there's no fourth field to use.
+        val effectiveState = if (minimizedDisplay == MusicMinimizedDisplay.SONG_AND_ARTIST) {
+            listOfNotNull(listOfNotNull(session.title, session.artist).joinToString(" - ").ifBlank { null }, pausedSuffix)
+                .joinToString(" ")
+        } else {
+            state
+        }
+
         DiscordPresenceManager.updatePresence(
             type = PresenceActivityType.LISTENING,
             name = session.appLabel,
             details = title,
-            state = state,
+            state = effectiveState,
             largeImageUrl = coverUrl,
             largeImageText = session.album,
             startTimestampSec = startSec,
             endTimestampSec = endSec,
+            statusDisplayType = when (minimizedDisplay) {
+                MusicMinimizedDisplay.PLATFORM -> StatusDisplayType.NAME
+                MusicMinimizedDisplay.SONG -> StatusDisplayType.DETAILS
+                MusicMinimizedDisplay.SONG_AND_ARTIST -> StatusDisplayType.STATE
+            },
         )
     }
 
