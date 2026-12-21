@@ -24,7 +24,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 18
-        versionName = "0.18"
+        versionName = "1.0"
 
         buildConfigField("long", "DISCORD_APPLICATION_ID", "${discordApplicationId}L")
 
