@@ -3,12 +3,15 @@ package com.amc.discordpresence.discord
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.amc.discordpresence.BuildConfig
+import com.amc.discordpresence.MainActivity
 import com.amc.discordpresence.apps.AppOverrideStore
 import com.amc.discordpresence.apps.ForegroundAppMonitor
 import com.amc.discordpresence.apps.ForegroundAppState
@@ -44,6 +47,14 @@ private const val NOTIFICATION_ID = 1
 // disappearing), raise it.
 private const val PAUSED_REFRESH_INTERVAL_MS = 3_000L
 
+// Purely cosmetic refresh of the notification's own progress bar (not a Discord send) so it keeps
+// visibly advancing while a song plays. This doesn't need to be a precise, live-scrubbing cadence -
+// it's just a status indicator ("is this working, what is it showing Discord right now"), so a
+// longer interval than the Discord-facing one above is fine and cheaper battery-wise.
+private const val NOTIFICATION_PROGRESS_REFRESH_INTERVAL_MS = 15_000L
+
+private fun formatMinSec(totalSec: Int): String = "%d:%02d".format(totalSec / 60, totalSec % 60)
+
 /**
  * Keeps media/app detection running and Discord Rich Presence in sync while the master switch is
  * on, independent of whether any screen is visible. Self-stops when the switch flips off; the
@@ -59,6 +70,8 @@ class PresenceService : Service() {
 
     private var lastSentKey: String? = null
     private var pausedRefreshJob: Job? = null
+    private var notificationTickerJob: Job? = null
+    private lateinit var notificationManager: NotificationManager
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -69,8 +82,9 @@ class PresenceService : Service() {
         settingsStore = SettingsStore(applicationContext)
         mediaMonitor = MediaSessionMonitor(applicationContext)
         foregroundMonitor = ForegroundAppMonitor(applicationContext, overrideStore)
+        notificationManager = getSystemService(NotificationManager::class.java)
 
-        startForeground(NOTIFICATION_ID, buildNotification())
+        startForeground(NOTIFICATION_ID, buildNotification("Waiting for a song or game…"))
 
         DiscordPresenceManager.start(scope, BuildConfig.DISCORD_APPLICATION_ID)
         mediaMonitor.start()
@@ -158,12 +172,7 @@ class PresenceService : Service() {
         lastSentKey = key
         pausedRefreshJob?.cancel()
         pausedRefreshJob = null
-
-        val coverUrl = if (session.title != null && session.artist != null) {
-            DeezerCoverArt.lookup(session.title, session.artist)
-        } else {
-            null
-        }
+        notificationTickerJob?.cancel()
 
         // SONG_AND_ARTIST needs its own "song - artist" text, which doesn't match anything already
         // in name/details/state - Discord's compact status can only echo an *existing* field's
@@ -181,6 +190,36 @@ class PresenceService : Service() {
             MusicMinimizedDisplay.PLATFORM -> StatusDisplayType.NAME
             MusicMinimizedDisplay.SONG -> StatusDisplayType.DETAILS
             MusicMinimizedDisplay.SONG_AND_ARTIST -> StatusDisplayType.STATE
+        }
+
+        // Mirrors whichever field statusDisplayType picks, so the notification's collapsed line
+        // matches what Discord itself shows in its own minimised/compact status.
+        val collapsedText = when (minimizedDisplay) {
+            MusicMinimizedDisplay.PLATFORM -> listOfNotNull(session.appLabel, pausedSuffix).joinToString(" ")
+            MusicMinimizedDisplay.SONG -> listOfNotNull(title, pausedSuffix).joinToString(" ")
+            MusicMinimizedDisplay.SONG_AND_ARTIST -> effectiveState
+        }
+        val expandedText = "Listening: $title" +
+            (artistAlbum?.let { " — $it" } ?: "") +
+            (pausedSuffix?.let { " $it" } ?: "")
+        val durationSec = if (session.durationMs > 0) (session.durationMs / 1000).toInt() else null
+        fun currentPositionSec(): Int {
+            val elapsedMs = if (session.isPlaying) SystemClock.elapsedRealtime() - session.positionCapturedAtMs else 0L
+            val positionSec = ((session.positionMs + elapsedMs) / 1000).toInt().coerceAtLeast(0)
+            return durationSec?.let { positionSec.coerceAtMost(it) } ?: positionSec
+        }
+        updateNotification(collapsedText, expandedText, durationSec, currentPositionSec())
+        notificationTickerJob = scope.launch {
+            while (isActive) {
+                delay(NOTIFICATION_PROGRESS_REFRESH_INTERVAL_MS)
+                updateNotification(collapsedText, expandedText, durationSec, currentPositionSec())
+            }
+        }
+
+        val coverUrl = if (session.title != null && session.artist != null) {
+            DeezerCoverArt.lookup(session.title, session.artist)
+        } else {
+            null
         }
 
         fun sendWithTimestamps(startSec: Long, endSec: Long) {
@@ -208,11 +247,11 @@ class PresenceService : Service() {
             // this keeps re-sending on an interval, each time recalculating start from the *same*
             // frozen pause position, so the displayed position keeps landing back where it paused.
             val positionSec = session.positionMs / 1000
-            val durationSec = if (session.durationMs > 0) session.durationMs / 1000 else 0L
+            val durationSecLong = if (session.durationMs > 0) session.durationMs / 1000 else 0L
             fun sendFrozen() {
                 val nowSec = System.currentTimeMillis() / 1000
                 val frozenStart = nowSec - positionSec
-                val frozenEnd = if (durationSec > 0) frozenStart + durationSec else 0L
+                val frozenEnd = if (durationSecLong > 0) frozenStart + durationSecLong else 0L
                 sendWithTimestamps(frozenStart, frozenEnd)
             }
             sendFrozen()
@@ -236,6 +275,10 @@ class PresenceService : Service() {
         lastSentKey = key
         pausedRefreshJob?.cancel()
         pausedRefreshJob = null
+        notificationTickerJob?.cancel()
+        notificationTickerJob = null
+
+        updateNotification("Playing: ${foreground.displayName}")
 
         val iconUrl = GameCoverArt.lookup(foreground.packageName)
 
@@ -258,27 +301,60 @@ class PresenceService : Service() {
     private fun clearIfNeeded() {
         pausedRefreshJob?.cancel()
         pausedRefreshJob = null
+        notificationTickerJob?.cancel()
+        notificationTickerJob = null
         if (lastSentKey == null) return
         lastSentKey = null
+        updateNotification("Waiting for a song or game…")
         DiscordPresenceManager.clearPresence()
     }
 
-    private fun buildNotification(): Notification {
+    private fun updateNotification(
+        collapsedText: String,
+        expandedText: String? = null,
+        progressMaxSec: Int? = null,
+        progressCurrentSec: Int = 0,
+    ) {
+        notificationManager.notify(NOTIFICATION_ID, buildNotification(collapsedText, expandedText, progressMaxSec, progressCurrentSec))
+    }
+
+    private fun buildNotification(
+        collapsedText: String,
+        expandedText: String? = null,
+        progressMaxSec: Int? = null,
+        progressCurrentSec: Int = 0,
+    ): Notification {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = getSystemService(NotificationManager::class.java)
             val channel = NotificationChannel(
                 NOTIFICATION_CHANNEL_ID,
                 "Discord Presence",
                 NotificationManager.IMPORTANCE_MIN,
             )
-            manager.createNotificationChannel(channel)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
-        return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
+        val contentIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val builder = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setContentTitle("Discord Presence active")
-            .setContentText("Sharing your current song or game to Discord.")
+            .setContentText(collapsedText)
             .setSmallIcon(android.R.drawable.ic_menu_info_details)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_MIN)
-            .build()
+            .setContentIntent(contentIntent)
+        // BigTextStyle's base text (above) is what shows collapsed - matching Discord's own
+        // minimised status line - while bigText replaces it with the fuller detail once expanded.
+        if (expandedText != null) {
+            val timestamp = if (progressMaxSec != null) {
+                " (${formatMinSec(progressCurrentSec)} / ${formatMinSec(progressMaxSec)})"
+            } else {
+                ""
+            }
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(expandedText + timestamp))
+        }
+        return builder.build()
     }
 }

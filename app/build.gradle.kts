@@ -23,8 +23,8 @@ android {
         applicationId = "com.amc.discordpresence"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.12"
+        versionCode = 18
+        versionName = "0.18"
 
         buildConfigField("long", "DISCORD_APPLICATION_ID", "${discordApplicationId}L")
 
