@@ -20,14 +20,29 @@ import com.amc.discordpresence.settings.PresencePriority
 import com.amc.discordpresence.settings.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private const val NOTIFICATION_CHANNEL_ID = "presence_service"
 private const val NOTIFICATION_ID = 1
+
+// Discord's client continuously recomputes the progress bar from wall-clock time versus whatever
+// start/end was last sent - there's no "freeze the clock" flag. To make a paused song's position
+// look frozen (instead of either climbing, per the old bug, or vanishing) we re-send a recalculated
+// start/end on this interval so the displayed position keeps landing back on the pause point. At
+// 15s the correction itself worked, but the visible climb-then-snap-back between corrections was
+// too obvious (confirmed on-device: the in-app "last sent" readout resets on schedule, so the loop
+// is running - it's purely a matter of how long a drift window looks acceptable). Discord has no
+// documented rate limit for this call, so this value is a guess to be tuned by eye, not a known-safe
+// number - if sends start failing (visible as gaps in the in-app "last sent" readout, or the activity
+// disappearing), raise it.
+private const val PAUSED_REFRESH_INTERVAL_MS = 3_000L
 
 /**
  * Keeps media/app detection running and Discord Rich Presence in sync while the master switch is
@@ -43,6 +58,7 @@ class PresenceService : Service() {
     private lateinit var foregroundMonitor: ForegroundAppMonitor
 
     private var lastSentKey: String? = null
+    private var pausedRefreshJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -140,16 +156,8 @@ class PresenceService : Service() {
         val key = "music|${session.packageName}|$title|$state|${session.isPlaying}|$minimizedDisplay"
         if (key == lastSentKey) return
         lastSentKey = key
-
-        var startSec = 0L
-        var endSec = 0L
-        if (session.isPlaying) {
-            val nowSec = System.currentTimeMillis() / 1000
-            startSec = nowSec - (session.positionMs / 1000)
-            if (session.durationMs > 0) {
-                endSec = startSec + (session.durationMs / 1000)
-            }
-        }
+        pausedRefreshJob?.cancel()
+        pausedRefreshJob = null
 
         val coverUrl = if (session.title != null && session.artist != null) {
             DeezerCoverArt.lookup(session.title, session.artist)
@@ -169,21 +177,52 @@ class PresenceService : Service() {
             state
         }
 
-        DiscordPresenceManager.updatePresence(
-            type = PresenceActivityType.LISTENING,
-            name = session.appLabel,
-            details = title,
-            state = effectiveState,
-            largeImageUrl = coverUrl,
-            largeImageText = session.album,
-            startTimestampSec = startSec,
-            endTimestampSec = endSec,
-            statusDisplayType = when (minimizedDisplay) {
-                MusicMinimizedDisplay.PLATFORM -> StatusDisplayType.NAME
-                MusicMinimizedDisplay.SONG -> StatusDisplayType.DETAILS
-                MusicMinimizedDisplay.SONG_AND_ARTIST -> StatusDisplayType.STATE
-            },
-        )
+        val statusDisplayType = when (minimizedDisplay) {
+            MusicMinimizedDisplay.PLATFORM -> StatusDisplayType.NAME
+            MusicMinimizedDisplay.SONG -> StatusDisplayType.DETAILS
+            MusicMinimizedDisplay.SONG_AND_ARTIST -> StatusDisplayType.STATE
+        }
+
+        fun sendWithTimestamps(startSec: Long, endSec: Long) {
+            DiscordPresenceManager.updatePresence(
+                type = PresenceActivityType.LISTENING,
+                name = session.appLabel,
+                details = title,
+                state = effectiveState,
+                largeImageUrl = coverUrl,
+                largeImageText = session.album,
+                startTimestampSec = startSec,
+                endTimestampSec = endSec,
+                statusDisplayType = statusDisplayType,
+            )
+        }
+
+        if (session.isPlaying) {
+            val nowSec = System.currentTimeMillis() / 1000
+            val startSec = nowSec - (session.positionMs / 1000)
+            val endSec = if (session.durationMs > 0) startSec + (session.durationMs / 1000) else 0L
+            sendWithTimestamps(startSec, endSec)
+        } else {
+            // Paused: a single send with a real start/end would just climb like the old bug, since
+            // Discord recomputes elapsed from wall-clock time regardless of how it was derived. So
+            // this keeps re-sending on an interval, each time recalculating start from the *same*
+            // frozen pause position, so the displayed position keeps landing back where it paused.
+            val positionSec = session.positionMs / 1000
+            val durationSec = if (session.durationMs > 0) session.durationMs / 1000 else 0L
+            fun sendFrozen() {
+                val nowSec = System.currentTimeMillis() / 1000
+                val frozenStart = nowSec - positionSec
+                val frozenEnd = if (durationSec > 0) frozenStart + durationSec else 0L
+                sendWithTimestamps(frozenStart, frozenEnd)
+            }
+            sendFrozen()
+            pausedRefreshJob = scope.launch {
+                while (isActive) {
+                    delay(PAUSED_REFRESH_INTERVAL_MS)
+                    sendFrozen()
+                }
+            }
+        }
     }
 
     private suspend fun sendGamePresence(
@@ -195,6 +234,8 @@ class PresenceService : Service() {
         android.util.Log.d("PresenceService", "sendGamePresence: key=$key (previous=$lastSentKey)")
         if (key == lastSentKey) return
         lastSentKey = key
+        pausedRefreshJob?.cancel()
+        pausedRefreshJob = null
 
         val iconUrl = GameCoverArt.lookup(foreground.packageName)
 
@@ -215,6 +256,8 @@ class PresenceService : Service() {
     }
 
     private fun clearIfNeeded() {
+        pausedRefreshJob?.cancel()
+        pausedRefreshJob = null
         if (lastSentKey == null) return
         lastSentKey = null
         DiscordPresenceManager.clearPresence()
